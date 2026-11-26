@@ -69,7 +69,12 @@
 #endif
 
 #ifndef UART_TARGET_BAUD_RATE
-#define UART_TARGET_BAUD_RATE           3000000
+/* lte26007: LC1860 ttyS2 在 3M/921600 下 VSC(0xFC18) 被芯片拒绝(0x12),
+ * vendor lib 仍会切换本地波特率导致通信断裂 -> HCI 命令超时 -> stack
+ * 重启循环(实测 opcode=0xc52 = Write_Ext_Inquiry_Response 245字节长
+ * 命令首当其冲). 固件加载与后续通信全部保持 115200 (手测 115200 下
+ * 所有命令含 245 字节长命令均 status=00). */
+#define UART_TARGET_BAUD_RATE           115200
 #endif
 
 #ifndef FW_PRE_PATCH
@@ -119,6 +124,13 @@
     1: UART with Host wake/BT wake out of band signals
 */
 #ifndef LPM_SLEEP_MODE
+/* lte26007: 恢复芯片 UART sleep mode(1=UART with Host wake/BT wake).
+ * 历史: 之前 AOSP libbt 的 host 侧唤醒实现被裁剪(BT_WAKE_VIA_PROC=FALSE,
+ * upio_set(UPIO_BT_WAKE) 空操作), 芯片入睡后无人拉 BT_WAKE ->
+ * Write_Ext_Inquiry_Response(0xC52,245B) 8s 超时 x2 -> stack 循环重启,
+ * 当时以 LPM_SLEEP_MODE=0 规避. 现补齐 PROC 唤醒(见下方
+ * BT_WAKE_VIA_PROC/VENDOR_LPM_PROC_NODE)后恢复官方 MIUI 的睡眠行为.
+ * 实测若出现 0xC52 超时, 回退本宏为 0 即可. */
 #define LPM_SLEEP_MODE                  1
 #endif
 
@@ -220,7 +232,22 @@
     LPM & BT_WAKE control through PROC nodes
 */
 #ifndef BT_WAKE_VIA_PROC
-#define BT_WAKE_VIA_PROC       FALSE
+/* lte26007: LC1860 BSP 内核自带完整 bluesleep 驱动
+ * (arch/arm/plat-lc/drivers/wireless/bluesleep.c, CONFIG_BT_SLEEP=y),
+ * /proc/bluetooth/sleep/{proto,btwrite,btwake,hostwake,asleep} 权限 0666.
+ * 官方 MIUI 的 libbt-vendor.so 即使用 PROC 方式(库内引用
+ * /proc/bluetooth/sleep/proto 与 btwrite). AOSP 默认 FALSE 会让
+ * upio_set(UPIO_BT_WAKE) 变成空操作 -> 芯片 UART sleep 后无法唤醒.
+ * 必须与 LPM_SLEEP_MODE=1 配套. */
+#define BT_WAKE_VIA_PROC       TRUE
+#endif
+
+/* lte26007: LC1860 bluesleep 的 LPM 开关节点名为 "proto"
+ * (AOSP 默认的 "/proc/bluetooth/sleep/lpm" 在本机不存在;
+ *  写 '1' -> 内核 bluesleep_start: 拉 ext_wake + 注册 host_wake IRQ;
+ *  写 '0' -> bluesleep_stop) */
+#ifndef VENDOR_LPM_PROC_NODE
+#define VENDOR_LPM_PROC_NODE "/proc/bluetooth/sleep/proto"
 #endif
 
 /* SCO_CFG_INCLUDED

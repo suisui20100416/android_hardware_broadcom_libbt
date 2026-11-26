@@ -238,7 +238,14 @@ int userial_vendor_open(tUSERIAL_CFG *p_cfg)
 
     tcgetattr(vnd_userial.fd, &vnd_userial.termios);
     cfmakeraw(&vnd_userial.termios);
-    vnd_userial.termios.c_cflag |= (CRTSCTS | stop_bits);
+    /* lte26007: LC1860 的 BT UART(ttyS2) 无 CTS 硬件流控连线.
+     * AOSP libbt 默认无条件开 CRTSCTS, 导致长 HCI 命令(如
+     * Write_Ext_Inquiry_Response 245 字节)的 write 等待 CTS 而阻塞,
+     * stack 侧表现为 "BTU HCI command timeout opcode=0xc52" 每 8 秒
+     * 一次, 连续 2 次后 stack 主动重启 -> 蓝牙无限重启循环.
+     * 关闭硬件流控(手测无流控下 245 字节长命令完全正常). */
+    vnd_userial.termios.c_cflag |= stop_bits;
+    vnd_userial.termios.c_cflag &= ~CRTSCTS;
     tcsetattr(vnd_userial.fd, TCSANOW, &vnd_userial.termios);
     tcflush(vnd_userial.fd, TCIOFLUSH);
 
